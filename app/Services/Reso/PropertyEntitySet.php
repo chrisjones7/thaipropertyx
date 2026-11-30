@@ -1,0 +1,218 @@
+<?php
+
+namespace App\Services\Reso;
+
+use Flat3\Lodata\Drivers\EloquentEntitySet;
+use Flat3\Lodata\EntityType;
+use Flat3\Lodata\Property;
+use Illuminate\Database\Eloquent\Builder;
+
+class PropertyEntitySet extends EloquentEntitySet
+{
+    protected array $fieldMappings = [
+        // Listing identification and status.
+        'ListingKey' => 'id',
+        'ListingId' => 'reference',
+        'StandardStatus' => 'reso_standard_status',
+
+        // Property classifications.
+        'PropertyType' => 'reso_property_type',
+        'PropertySubType' => 'reso_property_subtype',
+        'TPXPropertyType' => 'property_type',
+
+        // Standard RESO pricing.
+        'ListPrice' => 'reso_list_price',
+        'LeaseConsideredYN' => 'reso_lease_considered',
+
+        // TPX pricing and transaction extensions.
+        'TPXSalePrice' => 'sale_price',
+        'TPXRentalPrice' => 'rental_price',
+        'TPXRentalFrequency' => 'reso_rental_frequency',
+        'TPXCurrency' => 'currency',
+        'ForSale' => 'for_sale',
+        'ForRent' => 'for_rent',
+
+        // Property details.
+        'BedroomsTotal' => 'bedrooms',
+        'BathroomsTotalInteger' => 'bathrooms',
+        'YearBuilt' => 'year_built',
+        'LivingArea' => 'building_size',
+        'LotSizeArea' => 'land_size',
+        'LivingAreaUnits' => 'reso_area_units',
+        'LotSizeUnits' => 'reso_area_units',
+        'ParkingTotal' => 'parking_spaces',
+        'Furnished' => 'reso_furnished',
+
+        // Property address.
+        'StreetAddress' => 'address',
+        'UnparsedAddress' => 'address',
+        'City' => 'district',
+        'SubdivisionName' => 'subdistrict',
+        'StateOrProvince' => 'province',
+        'PostalCode' => 'postcode',
+        'Country' => 'country',
+
+        // Geographic coordinates.
+        'Latitude' => 'latitude',
+        'Longitude' => 'longitude',
+
+        // Description and modification timestamp.
+        'PublicRemarks' => 'description',
+        'ModificationTimestamp' => 'updated_at',
+    ];
+
+    public function __construct(
+        string $model,
+        ?EntityType $entityType = null
+    ) {
+        parent::__construct($model, $entityType);
+    }
+
+    public function getPropertySourceName(Property $property): string
+    {
+        return $this->fieldMappings[$property->getName()]
+            ?? parent::getPropertySourceName($property);
+    }
+
+    public function getBuilder(): Builder
+    {
+        $builder = parent::getBuilder();
+
+        $agency = request()->attributes->get('tpx_agency');
+
+        $projection = $builder->getModel()
+            ->newQuery()
+            ->select('properties.*')
+
+            // RESO listing status.
+            ->selectRaw("
+                CASE status
+                    WHEN 'active' THEN 'Active'
+                    WHEN 'paused' THEN 'Hold'
+                    WHEN 'sold' THEN 'Closed'
+                    WHEN 'rented' THEN 'Closed'
+                    WHEN 'withdrawn' THEN 'Withdrawn'
+                    WHEN 'expired' THEN 'Expired'
+                    ELSE NULL
+                END AS reso_standard_status
+            ")
+
+            // RESO primary property classification.
+            ->selectRaw("
+                CASE
+                    WHEN LOWER(TRIM(property_type)) = 'land'
+                        THEN 'Land'
+
+                    WHEN LOWER(TRIM(property_type)) = 'commercial'
+                        AND for_sale = TRUE
+                        THEN 'Commercial Sale'
+
+                    WHEN LOWER(TRIM(property_type)) = 'commercial'
+                        AND for_rent = TRUE
+                        THEN 'Commercial Lease'
+
+                    WHEN LOWER(TRIM(property_type)) IN (
+                        'villa',
+                        'house',
+                        'condo',
+                        'condominium',
+                        'townhouse',
+                        'apartment'
+                    )
+                        AND for_sale = TRUE
+                        THEN 'Residential'
+
+                    WHEN LOWER(TRIM(property_type)) IN (
+                        'villa',
+                        'house',
+                        'condo',
+                        'condominium',
+                        'townhouse',
+                        'apartment'
+                    )
+                        AND for_rent = TRUE
+                        THEN 'Residential Lease'
+
+                    ELSE NULL
+                END AS reso_property_type
+            ")
+
+            // RESO property subtype classification.
+            ->selectRaw("
+                CASE LOWER(TRIM(property_type))
+                    WHEN 'villa' THEN 'Single Family Residence'
+                    WHEN 'house' THEN 'Single Family Residence'
+                    WHEN 'condo' THEN 'Condominium'
+                    WHEN 'condominium' THEN 'Condominium'
+                    WHEN 'townhouse' THEN 'Townhouse'
+                    WHEN 'apartment' THEN 'Apartment'
+                    ELSE NULL
+                END AS reso_property_subtype
+            ")
+
+            // Advertised listing price.
+            // Sale takes precedence for dual-purpose listings.
+            ->selectRaw("
+                CASE
+                    WHEN for_sale = TRUE THEN sale_price
+                    WHEN for_rent = TRUE THEN rental_price
+                    ELSE NULL
+                END AS reso_list_price
+            ")
+
+            // Whether a sale listing also considers leasing.
+            ->selectRaw("
+                CASE
+                    WHEN for_sale = TRUE AND for_rent = TRUE
+                        THEN TRUE
+                    WHEN for_sale = TRUE
+                        THEN FALSE
+                    ELSE NULL
+                END AS reso_lease_considered
+            ")
+
+            // TPX rental frequency.
+            ->selectRaw("
+                CASE
+                    WHEN for_rent = TRUE THEN
+                        CASE LOWER(TRIM(rental_period))
+                            WHEN 'day' THEN 'Daily'
+                            WHEN 'week' THEN 'Weekly'
+                            WHEN 'month' THEN 'Monthly'
+                            WHEN 'year' THEN 'Annually'
+                            ELSE NULL
+                        END
+                    ELSE NULL
+                END AS reso_rental_frequency
+            ")
+
+            // Property measurement units.
+            ->selectRaw("
+                CASE LOWER(TRIM(size_unit))
+                    WHEN 'sqm' THEN 'Square Meters'
+                    ELSE NULL
+                END AS reso_area_units
+            ")
+
+            // Property furnishing.
+            ->selectRaw("
+                CASE LOWER(TRIM(furnishing))
+                    WHEN 'fully_furnished' THEN 'Furnished'
+                    WHEN 'partly_furnished' THEN 'Partially'
+                    WHEN 'unfurnished' THEN 'Unfurnished'
+                    ELSE NULL
+                END AS reso_furnished
+            ");
+
+        // Preserve existing agency access restrictions.
+        if (!$agency) {
+            $projection->whereRaw('1 = 0');
+        } else {
+            $projection
+                ->where('agency_id', $agency->id)
+                ->where('status', 'active');
+        }
+
+        return $builder->fromSub($projection, 'properties');
+    }
+}

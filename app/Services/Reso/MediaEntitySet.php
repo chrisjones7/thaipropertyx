@@ -11,34 +11,21 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 class MediaEntitySet extends EloquentEntitySet
 {
     protected array $fieldMappings = [
-        // Media identification.
         'MediaKey' => 'id',
         'ResourceRecordKey' => 'property_id',
         'ResourceName' => 'reso_resource_name',
-
-        // Media classification and URL.
         'MediaCategory' => 'reso_media_category',
         'MediaURL' => 'url',
-
-        // Display order and preferred photograph.
         'Order' => 'sort_order',
         'PreferredPhotoYN' => 'is_primary',
-
-        // Media descriptions.
         'ShortDescription' => 'title',
         'LongDescription' => 'alt_text',
-
-        // Image dimensions.
         'ImageWidth' => 'width',
         'ImageHeight' => 'height',
-
-        // TPX media extensions.
         'TPXThumbnailURL' => 'thumbnail_url',
         'TPXMediaType' => 'media_type',
         'TPXMimeType' => 'mime_type',
         'TPXFileSize' => 'file_size',
-
-        // Modification timestamp.
         'ModificationTimestamp' => 'updated_at',
     ];
 
@@ -65,33 +52,21 @@ class MediaEntitySet extends EloquentEntitySet
         $projection = $this->getModel()
             ->newQuery()
             ->select('property_media.*')
-
-            // Associated RESO resource.
-            ->selectRaw("
-                'Property' AS reso_resource_name
-            ")
-
-            // RESO media classification.
+            ->selectRaw("'Property' AS reso_resource_name")
             ->selectRaw("
                 CASE LOWER(TRIM(media_type))
                     WHEN 'image' THEN 'Photo'
                     ELSE NULL
                 END AS reso_media_category
             ")
-
-            // Expose property photographs only.
             ->where('property_media.media_type', 'image')
-
-            // Exclude media without a URL.
             ->whereNotNull('property_media.url')
             ->where('property_media.url', '<>', '');
 
-        // Deny access without an authorised agency.
         if (!$agency) {
             return $projection->whereRaw('1 = 0');
         }
 
-        // Restrict media to authorised active properties.
         $projection->whereExists(function ($query) use ($agency) {
             $query
                 ->selectRaw('1')
@@ -107,9 +82,6 @@ class MediaEntitySet extends EloquentEntitySet
         return $projection;
     }
 
-    /**
-     * Build direct Media resource queries.
-     */
     public function getBuilder(): Builder
     {
         return parent::getBuilder()->fromSub(
@@ -118,10 +90,6 @@ class MediaEntitySet extends EloquentEntitySet
         );
     }
 
-    /**
-     * Apply the authorised projection to relationship
-     * queries without duplicating direct query bindings.
-     */
     protected function configureBuilder($builder)
     {
         if ($builder instanceof Relation) {
@@ -132,5 +100,34 @@ class MediaEntitySet extends EloquentEntitySet
         }
 
         parent::configureBuilder($builder);
+    }
+
+    /**
+     * Preserve the authorised projection for navigation counts.
+     * Do not apply pagination or ordering to the total count.
+     */
+    public function count(): int
+    {
+        if (!$this->navigationSource) {
+            return parent::count();
+        }
+
+        $sourceEntity = $this->navigationSource->getParent();
+        $relationship = $sourceEntity->getEntitySet()
+            ->getPropertySourceName($this->navigationSource->getProperty());
+
+        $builder = $sourceEntity->getSource()->$relationship();
+        $builder->getQuery()->fromSub(
+            $this->authorisedProjection(),
+            'property_media'
+        );
+
+        $where = $this->generateWhere();
+
+        if ($where->hasStatement()) {
+            $builder->whereRaw($where->getStatement(), $where->getParameters());
+        }
+
+        return $builder->count();
     }
 }

@@ -536,4 +536,51 @@ class ResoSecurityTest extends TestCase
         $this->propertyA->update(['assigned_user_id' => null]);
         $this->assertAssignedAgentHidden();
     }
+
+    public function test_media_counts_exclude_empty_urls(): void
+    {
+        PropertyMedia::create([
+            'property_id' => $this->propertyA->id,
+            'media_type' => 'image',
+            'url' => '',
+        ]);
+
+        $this->authenticateAsAgency($this->agencyA);
+        $navigation = $this->entityUrl('Property', $this->propertyA->id) . '/Media';
+
+        foreach (['/api/reso/Media', $navigation] as $url) {
+            $this->getJson($url . '?$count=true')
+                ->assertOk()
+                ->assertJsonPath('@count', 1)
+                ->assertJsonCount(1, 'value');
+
+            $this->assertMediaCount($url . '/$count', '1');
+        }
+    }
+
+    public function test_media_navigation_count_respects_filter_and_agency(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $url = $this->entityUrl('Property', $this->propertyA->id) . '/Media';
+        $filter = rawurlencode("MediaCategory eq 'Photo'");
+        $this->assertMediaCount($url . '/$count?$filter=' . $filter, '1');
+        $filter = rawurlencode("MediaKey eq '{$this->mediaB->id}'");
+        $this->assertMediaCount($url . '/$count?$filter=' . $filter, '0');
+
+        foreach ([$this->propertyB, $this->inactiveProperty] as $property) {
+            $this->get($this->entityUrl('Property', $property->id) . '/Media/$count')
+                ->assertNotFound();
+        }
+    }
+
+    protected function assertMediaCount(string $url, string $expected): void
+    {
+        $response = $this->get($url);
+        $response->assertOk();
+        $this->assertSame($expected, trim(
+            $response->baseResponse instanceof \Symfony\Component\HttpFoundation\StreamedResponse
+                ? $response->streamedContent()
+                : $response->getContent()
+        ));
+    }
 }

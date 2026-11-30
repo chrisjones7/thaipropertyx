@@ -19,6 +19,7 @@ use Flat3\Lodata\Annotation\Capabilities\V1 as Capabilities;
 use Flat3\Lodata\Type;
 use Flat3\Lodata\DeclaredProperty;
 use Flat3\Lodata\EntityType;
+use Flat3\Lodata\EntitySet;
 use Flat3\Lodata\Type\Boolean;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -168,6 +169,8 @@ $propertySet->discoverRelationship(
         // Explicit RESO resource identifier.
         $entitySet->setIdentifier('Property');
 
+        $this->configureReadOnlyResource($entitySet);
+
         Lodata::add($entitySet, 'Property');
 
         return $entitySet;
@@ -227,6 +230,8 @@ $propertySet->discoverRelationship(
         // Explicit RESO resource identifier.
         $entitySet->setIdentifier('Media');
 
+        $this->configureReadOnlyResource($entitySet);
+
         Lodata::add($entitySet, 'Media');
 
         return $entitySet;
@@ -276,6 +281,8 @@ $propertySet->discoverRelationship(
         // Explicit RESO resource identifier.
         $entitySet->setIdentifier('Office');
 
+        $this->configureReadOnlyResource($entitySet);
+
         Lodata::add($entitySet, 'Office');
 
         return $entitySet;
@@ -317,6 +324,8 @@ $propertySet->discoverRelationship(
         // Explicit RESO resource identifier.
         $entitySet->setIdentifier('Member');
 
+        $this->configureReadOnlyResource($entitySet);
+
         Lodata::add($entitySet, 'Member');
 
         return $entitySet;
@@ -351,9 +360,30 @@ $propertySet->discoverRelationship(
         // Explicit RESO resource identifier.
         $entitySet->setIdentifier('Lookup');
 
+        $this->configureReadOnlyResource($entitySet);
+
         Lodata::add($entitySet, 'Lookup');
 
         return $entitySet;
+    }
+
+    protected function configureReadOnlyResource(EntitySet $entitySet): void
+    {
+        $annotations = $entitySet->getAnnotations();
+
+        $annotations->firstByClass(Capabilities\InsertRestrictions::class)
+            ?->setInsertable(false);
+
+        $annotations->firstByClass(Capabilities\UpdateRestrictions::class)
+            ?->setUpdatable(false)
+            ->setDeltaUpdateSupported(false);
+
+        $annotations->firstByClass(Capabilities\DeleteRestrictions::class)
+            ?->setDeletable(false);
+
+        $annotations->firstByClass(Capabilities\DeepInsertSupport::class)
+            ?->setSupported(false)
+            ->setContentIDSupported(false);
     }
 
     protected function configureResoCapabilities(): void

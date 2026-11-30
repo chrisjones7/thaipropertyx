@@ -69,10 +69,22 @@ class ResoServiceProvider extends ServiceProvider
             // Register Property-to-Media navigation
             // after the resources have been registered.
             $propertySet->discoverRelationship(
-                'images',
-                'Media',
-                'Photographs associated with the property'
-            );
+    'images',
+    'Media',
+    'Photographs associated with the property'
+);
+
+$propertySet->discoverRelationship(
+    'agency',
+    'ListOffice',
+    'Office responsible for the property listing'
+);
+
+$propertySet->discoverRelationship(
+    'assignedUser',
+    'ListAgent',
+    'Authorised agent assigned to the property listing'
+);
         });
     }
 
@@ -91,6 +103,10 @@ class ResoServiceProvider extends ServiceProvider
             // Listing identification and status.
             'ListingId' => Type::string(),
             'StandardStatus' => Type::string(),
+
+// Listing office and authorised agent.
+'ListOfficeKey' => Type::string(),
+'ListAgentKey' => Type::string(),
 
             // Standard RESO property classifications.
             'PropertyType' => Type::string(),

@@ -15,6 +15,10 @@ class PropertyEntitySet extends EloquentEntitySet
         'ListingId' => 'reference',
         'StandardStatus' => 'reso_standard_status',
 
+        // Listing office and authorised agent.
+        'ListOfficeKey' => 'agency_id',
+        'ListAgentKey' => 'reso_list_agent_key',
+
         // Property classifications.
         'PropertyType' => 'reso_property_type',
         'PropertySubType' => 'reso_property_subtype',
@@ -74,6 +78,23 @@ class PropertyEntitySet extends EloquentEntitySet
             ?? parent::getPropertySourceName($property);
     }
 
+    /**
+     * Preserve the internal foreign keys required
+     * for Eloquent relationship expansion.
+     */
+    protected function configureBuilder($builder)
+    {
+        parent::configureBuilder($builder);
+
+        if ($builder instanceof Builder) {
+            $builder->addSelect('properties.agency_id');
+
+            $builder->selectRaw(
+                'properties.reso_list_agent_key AS assigned_user_id'
+            );
+        }
+    }
+
     public function getBuilder(): Builder
     {
         $builder = parent::getBuilder();
@@ -83,6 +104,22 @@ class PropertyEntitySet extends EloquentEntitySet
         $projection = $builder->getModel()
             ->newQuery()
             ->select('properties.*')
+
+            // Expose only eligible assigned agents.
+            ->selectRaw("
+                CASE
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM users
+                        WHERE users.id = properties.assigned_user_id
+                            AND users.agency_id = properties.agency_id
+                            AND users.status = 'active'
+                            AND users.role = 'agent'
+                    )
+                    THEN properties.assigned_user_id
+                    ELSE NULL
+                END AS reso_list_agent_key
+            ")
 
             // RESO listing status.
             ->selectRaw("

@@ -6,6 +6,7 @@ use Flat3\Lodata\Drivers\EloquentEntitySet;
 use Flat3\Lodata\EntityType;
 use Flat3\Lodata\Property;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 class OfficeEntitySet extends EloquentEntitySet
 {
@@ -45,12 +46,10 @@ class OfficeEntitySet extends EloquentEntitySet
     }
 
     /**
-     * Restrict office access to the authenticated agency.
+     * Apply agency authorization to an office query.
      */
-    public function getBuilder(): Builder
+    protected function applyAgencyScope(Builder $builder): Builder
     {
-        $builder = parent::getBuilder();
-
         $agency = request()->attributes->get('tpx_agency');
 
         if (!$agency) {
@@ -60,5 +59,30 @@ class OfficeEntitySet extends EloquentEntitySet
         return $builder
             ->where('agencies.id', $agency->id)
             ->where('agencies.status', 'active');
+    }
+
+    /**
+     * Restrict direct office resource access.
+     */
+    public function getBuilder(): Builder
+    {
+        return $this->applyAgencyScope(
+            parent::getBuilder()
+        );
+    }
+
+    /**
+     * Apply the same authorization restrictions
+     * to relationship navigation and expansion.
+     */
+    protected function configureBuilder($builder)
+    {
+        if ($builder instanceof Relation) {
+            $this->applyAgencyScope(
+                $builder->getQuery()
+            );
+        }
+
+        parent::configureBuilder($builder);
     }
 }

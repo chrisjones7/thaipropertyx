@@ -420,4 +420,120 @@ class ResoSecurityTest extends TestCase
             ->getJson('/api/reso/Property')
             ->assertStatus(400);
     }
+
+    public function test_listing_keys_match_authorised_resources(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson($this->entityUrl('Property', $this->propertyA->id))
+            ->assertOk()
+            ->assertJsonPath('ListOfficeKey', (string) $this->agencyA->id)
+            ->assertJsonPath('ListAgentKey', (string) $this->memberA->id);
+    }
+
+    public function test_office_and_member_navigation(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->authenticateAsAgency($this->agencyA);
+        $url = $this->entityUrl('Property', $this->propertyA->id);
+
+        $this->getJson($url . '/ListOffice')->assertOk()
+            ->assertJsonPath('OfficeKey', (string) $this->agencyA->id);
+        $this->getJson($url . '/ListAgent')->assertOk()
+            ->assertJsonPath('MemberKey', (string) $this->memberA->id);
+
+        foreach (['ListOffice', 'ListAgent'] as $navigation) {
+            $this->getJson($this->entityUrl('Property', $this->propertyB->id) . '/' . $navigation)
+                ->assertNotFound();
+        }
+    }
+
+    public function test_office_and_member_expansion(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->authenticateAsAgency($this->agencyA);
+
+        $response = $this->getJson('/api/reso/Property?$expand=ListOffice,ListAgent');
+
+        $response->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListOffice.OfficeKey', (string) $this->agencyA->id)
+            ->assertJsonPath('value.0.ListAgent.MemberKey', (string) $this->memberA->id);
+    }
+
+    public function test_selected_property_fields_preserve_relationship_expansion(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Property?$select=ListingKey&$expand=ListOffice,ListAgent,Media')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id)
+            ->assertJsonPath('value.0.ListOffice.OfficeKey', (string) $this->agencyA->id)
+            ->assertJsonPath('value.0.ListAgent.MemberKey', (string) $this->memberA->id)
+            ->assertJsonCount(1, 'value.0.Media')
+            ->assertJsonPath('value.0.Media.0.MediaKey', (string) $this->mediaA->id)
+            ->assertJsonMissingPath('value.0.assigned_user_id')
+            ->assertJsonMissingPath('value.0.agency_id');
+    }
+
+    public function test_selected_property_fields_cannot_expose_cross_agency_agent(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberB->id]);
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Property?$select=ListingKey,ListAgentKey&$expand=ListOffice,ListAgent')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonStructure(['value' => [['ListAgentKey', 'ListAgent']]])
+            ->assertJsonPath('value.0.ListAgentKey', null)
+            ->assertJsonPath('value.0.ListAgent', null)
+            ->assertJsonPath('value.0.ListOffice.OfficeKey', (string) $this->agencyA->id)
+            ->assertJsonMissingPath('value.0.assigned_user_id');
+    }
+
+    protected function assertAssignedAgentHidden(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $url = $this->entityUrl('Property', $this->propertyA->id);
+
+        $this->getJson($url)->assertOk()
+            ->assertJsonStructure(['ListAgentKey'])
+            ->assertJsonPath('ListAgentKey', null);
+
+        $this->getJson('/api/reso/Property?$expand=ListAgent')->assertOk()
+            ->assertJsonStructure(['value' => [['ListAgent']]])
+            ->assertJsonPath('value.0.ListAgent', null);
+
+        $response = $this->getJson($url . '/ListAgent');
+        $this->assertContains($response->getStatusCode(), [204, 404]);
+    }
+
+    public function test_cross_agency_assigned_agent_is_hidden(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => $this->memberB->id]);
+        $this->assertAssignedAgentHidden();
+    }
+
+    public function test_inactive_assigned_agent_is_hidden(): void
+    {
+        $this->memberA->update(['status' => 'suspended']);
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->assertAssignedAgentHidden();
+    }
+
+    public function test_admin_assigned_agent_is_hidden(): void
+    {
+        $this->memberA->update(['role' => 'agency_admin']);
+        $this->propertyA->update(['assigned_user_id' => $this->memberA->id]);
+        $this->assertAssignedAgentHidden();
+    }
+
+    public function test_unassigned_agent_is_null(): void
+    {
+        $this->propertyA->update(['assigned_user_id' => null]);
+        $this->assertAssignedAgentHidden();
+    }
 }

@@ -6,6 +6,7 @@ use Flat3\Lodata\Drivers\EloquentEntitySet;
 use Flat3\Lodata\EntityType;
 use Flat3\Lodata\Property;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 
 class MemberEntitySet extends EloquentEntitySet
 {
@@ -37,13 +38,10 @@ class MemberEntitySet extends EloquentEntitySet
     }
 
     /**
-     * Restrict member access to active agents
-     * belonging to the authenticated agency.
+     * Apply agency authorization to a member query.
      */
-    public function getBuilder(): Builder
+    protected function applyAgencyScope(Builder $builder): Builder
     {
-        $builder = parent::getBuilder();
-
         $agency = request()->attributes->get('tpx_agency');
 
         // Deny access without an authorised agency.
@@ -55,5 +53,30 @@ class MemberEntitySet extends EloquentEntitySet
             ->where('users.agency_id', $agency->id)
             ->where('users.status', 'active')
             ->where('users.role', 'agent');
+    }
+
+    /**
+     * Restrict direct member resource access.
+     */
+    public function getBuilder(): Builder
+    {
+        return $this->applyAgencyScope(
+            parent::getBuilder()
+        );
+    }
+
+    /**
+     * Apply the same authorization restrictions
+     * to relationship navigation and expansion.
+     */
+    protected function configureBuilder($builder)
+    {
+        if ($builder instanceof Relation) {
+            $this->applyAgencyScope(
+                $builder->getQuery()
+            );
+        }
+
+        parent::configureBuilder($builder);
     }
 }

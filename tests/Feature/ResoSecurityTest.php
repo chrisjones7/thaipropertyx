@@ -1,0 +1,423 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Middleware\AuthenticateResoClient;
+use App\Models\Agency;
+use App\Models\Property;
+use App\Models\PropertyMedia;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class ResoSecurityTest extends TestCase
+{
+    use RefreshDatabase {
+        refreshDatabase as protected performDatabaseRefresh;
+    }
+
+    protected Agency $agencyA;
+    protected Agency $agencyB;
+    protected Property $propertyA;
+    protected Property $propertyB;
+    protected Property $inactiveProperty;
+    protected PropertyMedia $mediaA;
+    protected PropertyMedia $mediaB;
+    protected User $memberA;
+    protected User $memberB;
+
+    public function refreshDatabase(): void
+    {
+        if (
+            !app()->environment('testing') ||
+            config('database.default') !== 'sqlite' ||
+            config('database.connections.sqlite.database') !== ':memory:' ||
+            DB::connection()->getDatabaseName() !== ':memory:'
+        ) {
+            throw new \RuntimeException(
+                'RESO tests require an isolated SQLite in-memory database.'
+            );
+        }
+
+        $this->performDatabaseRefresh();
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['lodata.streaming' => false]);
+
+        $this->agencyA = Agency::create([
+            'name' => 'RESO Test Agency A',
+            'slug' => 'reso-test-agency-a',
+            'status' => 'active',
+        ]);
+
+        $this->agencyB = Agency::create([
+            'name' => 'RESO Test Agency B',
+            'slug' => 'reso-test-agency-b',
+            'status' => 'active',
+        ]);
+
+        $this->propertyA = $this->createProperty(
+            $this->agencyA,
+            'agency-a-property'
+        );
+
+        $this->propertyB = $this->createProperty(
+            $this->agencyB,
+            'agency-b-property'
+        );
+
+        $this->inactiveProperty = $this->createProperty(
+            $this->agencyA,
+            'inactive-property',
+            'draft'
+        );
+
+        $this->mediaA = PropertyMedia::create([
+            'property_id' => $this->propertyA->id,
+            'media_type' => 'image',
+            'url' => 'https://example.test/agency-a.jpg',
+            'is_primary' => true,
+        ]);
+
+        $this->mediaB = PropertyMedia::create([
+            'property_id' => $this->propertyB->id,
+            'media_type' => 'image',
+            'url' => 'https://example.test/agency-b.jpg',
+            'is_primary' => true,
+        ]);
+
+        PropertyMedia::create([
+            'property_id' => $this->inactiveProperty->id,
+            'media_type' => 'image',
+            'url' => 'https://example.test/inactive.jpg',
+        ]);
+
+        $this->memberA = $this->createMember(
+            $this->agencyA,
+            'member-a@example.test'
+        );
+
+        $this->memberB = $this->createMember(
+            $this->agencyB,
+            'member-b@example.test'
+        );
+    }
+
+    protected function createProperty(
+        Agency $agency,
+        string $slug,
+        string $status = 'active'
+    ): Property {
+        return Property::create([
+            'agency_id' => $agency->id,
+            'reference' => $slug,
+            'title' => $slug,
+            'slug' => $slug,
+            'listing_type' => 'sale',
+            'property_type' => 'villa',
+            'price' => 5000000,
+            'sale_price' => 5000000,
+            'for_sale' => true,
+            'for_rent' => false,
+            'currency' => 'THB',
+            'status' => $status,
+            'country' => 'Thailand',
+        ]);
+    }
+
+    protected function createMember(
+        Agency $agency,
+        string $email
+    ): User {
+        return User::create([
+            'agency_id' => $agency->id,
+            'name' => 'RESO Test Member',
+            'email' => $email,
+            'password' => 'test-only-password',
+            'role' => 'agent',
+            'status' => 'active',
+        ]);
+    }
+
+    protected function authenticateAsAgency(Agency $agency): void
+    {
+        $this->app->instance(
+            AuthenticateResoClient::class,
+            new class($agency) {
+                public function __construct(
+                    protected Agency $agency
+                ) {
+                }
+
+                public function handle($request, \Closure $next)
+                {
+                    $request->attributes->set(
+                        'tpx_agency',
+                        $this->agency
+                    );
+
+                    return $next($request);
+                }
+            }
+        );
+    }
+
+    protected function entityUrl(
+        string $resource,
+        int|string $key
+    ): string {
+        return "/api/reso/{$resource}('{$key}')";
+    }
+
+    public function test_unauthenticated_requests_are_rejected(): void
+    {
+        $this->getJson('/api/reso/')->assertUnauthorized();
+
+        $this->getJson('/api/reso/$metadata')
+            ->assertUnauthorized();
+
+        foreach (['Property', 'Media', 'Office', 'Member', 'Lookup'] as $resource) {
+            $this->getJson('/api/reso/' . $resource)
+                ->assertUnauthorized();
+        }
+    }
+
+    public function test_invalid_bearer_token_is_rejected(): void
+    {
+        $this->withToken('invalid-test-token')
+            ->getJson('/api/reso/Property')
+            ->assertUnauthorized();
+    }
+
+    public function test_property_collection_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Property')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.ListingKey',
+                (string) $this->propertyA->id
+            );
+    }
+
+    public function test_second_agency_has_independent_access(): void
+    {
+        $this->authenticateAsAgency($this->agencyB);
+
+        $this->getJson('/api/reso/Property')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.ListingKey',
+                (string) $this->propertyB->id
+            );
+    }
+
+    public function test_direct_property_access_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson(
+            $this->entityUrl('Property', $this->propertyA->id)
+        )->assertOk();
+
+        $this->getJson(
+            $this->entityUrl('Property', $this->propertyB->id)
+        )->assertNotFound();
+    }
+
+    public function test_inactive_property_is_not_accessible(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson(
+            $this->entityUrl('Property', $this->inactiveProperty->id)
+        )->assertNotFound();
+    }
+
+    public function test_property_filter_cannot_bypass_agency_scope(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $filter = rawurlencode(
+            "ListingKey eq '{$this->propertyB->id}'"
+        );
+
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()
+            ->assertJsonCount(0, 'value');
+    }
+
+    public function test_property_count_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Property?$count=true')
+            ->assertOk()
+            ->assertJsonPath('@count', 1)
+            ->assertJsonCount(1, 'value');
+
+        $response = $this->get('/api/reso/Property/$count');
+
+        $response->assertOk();
+
+        $this->assertSame(
+            '1',
+            trim($response->baseResponse instanceof \Symfony\Component\HttpFoundation\StreamedResponse ? $response->streamedContent() : $response->getContent())
+        );
+    }
+
+    public function test_media_collection_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Media')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.MediaKey',
+                (string) $this->mediaA->id
+            );
+    }
+
+    public function test_direct_media_access_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson(
+            $this->entityUrl('Media', $this->mediaA->id)
+        )->assertOk();
+
+        $this->getJson(
+            $this->entityUrl('Media', $this->mediaB->id)
+        )->assertNotFound();
+    }
+
+    public function test_media_navigation_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson(
+            $this->entityUrl('Property', $this->propertyA->id)
+            . '/Media'
+        )
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.MediaKey',
+                (string) $this->mediaA->id
+            );
+
+        $this->getJson(
+            $this->entityUrl('Property', $this->propertyB->id)
+            . '/Media'
+        )->assertNotFound();
+    }
+
+    public function test_media_expansion_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Property?$expand=Media')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonCount(1, 'value.0.Media')
+            ->assertJsonPath(
+                'value.0.Media.0.MediaKey',
+                (string) $this->mediaA->id
+            );
+    }
+
+    public function test_office_collection_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Office')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.OfficeKey',
+                (string) $this->agencyA->id
+            );
+
+        $this->getJson(
+            $this->entityUrl('Office', $this->agencyB->id)
+        )->assertNotFound();
+    }
+
+    public function test_member_collection_is_agency_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Member')
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath(
+                'value.0.MemberKey',
+                (string) $this->memberA->id
+            );
+
+        $this->getJson(
+            $this->entityUrl('Member', $this->memberB->id)
+        )->assertNotFound();
+    }
+
+    public function test_lookup_resource_is_available(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->getJson('/api/reso/Lookup?$count=true')
+            ->assertOk()
+            ->assertJsonPath('@count', 32)
+            ->assertJsonCount(32, 'value');
+    }
+
+    public function test_write_requests_are_rejected(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $url = $this->entityUrl(
+            'Property',
+            $this->propertyA->id
+        );
+
+        $this->postJson('/api/reso/Property', [])
+            ->assertStatus(405);
+
+        $this->patchJson($url, [
+            'ListPrice' => 1,
+        ])->assertStatus(405);
+
+        $this->deleteJson($url)
+            ->assertStatus(405);
+
+        $this->assertDatabaseHas('properties', [
+            'id' => $this->propertyA->id,
+            'sale_price' => 5000000,
+        ]);
+    }
+
+    public function test_batch_requests_are_blocked(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->postJson('/api/reso/$batch', [])
+            ->assertNotFound();
+    }
+
+    public function test_async_requests_are_blocked(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+
+        $this->withHeader('Prefer', 'respond-async')
+            ->getJson('/api/reso/Property')
+            ->assertStatus(400);
+    }
+}

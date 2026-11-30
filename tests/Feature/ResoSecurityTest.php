@@ -583,4 +583,59 @@ class ResoSecurityTest extends TestCase
                 : $response->getContent()
         ));
     }
+
+    public function test_search_is_rejected_across_all_resources(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        foreach (['Property', 'Media', 'Office', 'Member', 'Lookup'] as $resource) {
+            $this->getJson('/api/reso/' . $resource . '?$search=villa')
+                ->assertStatus(400)
+                ->assertJsonPath('error.code', 'not_supported');
+        }
+    }
+
+    public function test_search_shorthand_and_case_variants_are_rejected(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        foreach (['search', '$SEARCH', '%24search'] as $option) {
+            $this->getJson('/api/reso/Property?' . $option . '=villa')
+                ->assertStatus(400)
+                ->assertJsonPath('error.code', 'not_supported');
+        }
+    }
+
+    public function test_nested_media_search_is_rejected(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $this->getJson('/api/reso/Property?$expand=' . rawurlencode('Media($search=photo)'))
+            ->assertStatus(400);
+    }
+
+    public function test_filter_remains_available_without_search(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("ListingKey eq '{$this->propertyA->id}'");
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()
+            ->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id);
+    }
+
+    public function test_metadata_disables_search_for_all_resources(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $response = $this->get('/api/reso/$metadata', ['Accept' => 'application/xml']);
+        $response->assertOk();
+        $content = $response->baseResponse instanceof \Symfony\Component\HttpFoundation\StreamedResponse
+            ? $response->streamedContent()
+            : $response->getContent();
+        $xml = new \DOMDocument();
+        $this->assertTrue($xml->loadXML($content));
+        $xpath = new \DOMXPath($xml);
+        $xpath->registerNamespace('edm', 'http://docs.oasis-open.org/odata/ns/edm');
+        foreach (['Property', 'Media', 'Office', 'Member', 'Lookup'] as $resource) {
+            $query = "//edm:EntitySet[@Name='{$resource}']/edm:Annotation[@Term='Org.OData.Capabilities.V1.SearchRestrictions']/edm:Record/edm:PropertyValue[@Property='Searchable']/@Bool";
+            $this->assertSame('false', $xpath->evaluate('string(' . $query . ')'), $resource);
+        }
+    }
 }

@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 
 class MemberEntitySet extends EloquentEntitySet
 {
+    use RejectUnsupportedSearch;
+
     protected array $fieldMappings = [
         // Member identification.
         'MemberKey' => 'id',

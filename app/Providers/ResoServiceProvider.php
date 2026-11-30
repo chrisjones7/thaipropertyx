@@ -371,6 +371,9 @@ $propertySet->discoverRelationship(
     {
         $annotations = $entitySet->getAnnotations();
 
+        $annotations->firstByClass(Capabilities\SearchRestrictions::class)
+            ?->setSearchable(false);
+
         $annotations->firstByClass(Capabilities\InsertRestrictions::class)
             ?->setInsertable(false);
 

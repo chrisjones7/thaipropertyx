@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 
 class MediaEntitySet extends EloquentEntitySet
 {
+    use RejectUnsupportedSearch;
+
     protected array $fieldMappings = [
         'MediaKey' => 'id',
         'ResourceRecordKey' => 'property_id',

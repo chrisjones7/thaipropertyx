@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 
 class OfficeEntitySet extends EloquentEntitySet
 {
+    use RejectUnsupportedSearch;
+
     protected array $fieldMappings = [
         // Office identification.
         'OfficeKey' => 'id',

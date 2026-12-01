@@ -91,7 +91,47 @@ class ProtectResoEndpoints
             ], 400);
         }
 
+        $this->normaliseFilterOptions($request);
+
         return $next($request);
+    }
+
+    protected function normaliseFilterOptions(
+        Request $request
+    ): void {
+        foreach ($request->query() as $name => $value) {
+            if (! in_array(
+                strtolower((string) $name),
+                ['$filter', 'filter'],
+                true
+            )) {
+                continue;
+            }
+
+            if (! is_string($value)) {
+                continue;
+            }
+
+            $normalised = $this->normaliseFilter($value);
+
+            if ($normalised !== $value) {
+                $request->query->set($name, $normalised);
+            }
+        }
+    }
+
+    protected function normaliseFilter(
+        string $expression
+    ): string {
+        $normalised = preg_replace_callback(
+            "~'(?:[^']|'')*'(*SKIP)(*F)|(?<![\p{L}\p{N}_@./])not(?=\()~iu",
+            static function (array $matches): string {
+                return $matches[0].' ';
+            },
+            $expression
+        );
+
+        return $normalised ?? $expression;
     }
 
     protected function containsSearchOption(

@@ -8,6 +8,7 @@ use Flat3\Lodata\EntityType;
 class LookupEntitySet extends EnumerableEntitySet
 {
     use RejectUnsupportedSearch;
+    use RespectsClientPagination;
 
     public function __construct(
         string $identifier,

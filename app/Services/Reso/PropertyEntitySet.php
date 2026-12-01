@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 class PropertyEntitySet extends EloquentEntitySet
 {
     use RejectUnsupportedSearch;
+    use RespectsClientPagination;
 
     protected array $fieldMappings = [
         // Listing identification and status.

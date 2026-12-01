@@ -261,7 +261,7 @@ class ResoSecurityTest extends TestCase
 
         $this->getJson('/api/reso/Property?$count=true')
             ->assertOk()
-            ->assertJsonPath('@count', 1)
+            ->assertJsonFragment(['@odata.count' => 1])
             ->assertJsonCount(1, 'value');
 
         $response = $this->get('/api/reso/Property/$count');
@@ -375,7 +375,7 @@ class ResoSecurityTest extends TestCase
 
         $this->getJson('/api/reso/Lookup?$count=true')
             ->assertOk()
-            ->assertJsonPath('@count', 32)
+            ->assertJsonFragment(['@odata.count' => 32])
             ->assertJsonCount(32, 'value');
     }
 
@@ -551,7 +551,7 @@ class ResoSecurityTest extends TestCase
         foreach (['/api/reso/Media', $navigation] as $url) {
             $this->getJson($url . '?$count=true')
                 ->assertOk()
-                ->assertJsonPath('@count', 1)
+                ->assertJsonFragment(['@odata.count' => 1])
                 ->assertJsonCount(1, 'value');
 
             $this->assertMediaCount($url . '/$count', '1');
@@ -637,5 +637,105 @@ class ResoSecurityTest extends TestCase
             $query = "//edm:EntitySet[@Name='{$resource}']/edm:Annotation[@Term='Org.OData.Capabilities.V1.SearchRestrictions']/edm:Record/edm:PropertyValue[@Property='Searchable']/@Bool";
             $this->assertSame('false', $xpath->evaluate('string(' . $query . ')'), $resource);
         }
+    }
+
+    public function test_pagination_respects_zero_top(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $response = $this->getJson('/api/reso/Lookup?$top=0')
+            ->assertOk()->assertJsonCount(0, 'value');
+        $this->assertArrayNotHasKey('@odata.nextLink', $response->json());
+    }
+
+    public function test_pagination_respects_single_top(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $response = $this->getJson('/api/reso/Lookup?$top=1')
+            ->assertOk()->assertJsonCount(1, 'value');
+        $this->assertArrayNotHasKey('@odata.nextLink', $response->json());
+    }
+
+    public function test_pagination_preserves_remaining_top(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        config(['lodata.pagination.max' => 5, 'lodata.pagination.default' => 5]);
+        $response = $this->getJson('/api/reso/Lookup?$top=8&$orderby=LookupKey')
+            ->assertOk()->assertJsonCount(5, 'value');
+        $payload = $response->json();
+        $this->assertArrayHasKey('@odata.nextLink', $payload);
+        $nextLink = $payload['@odata.nextLink'];
+        parse_str(parse_url($nextLink, PHP_URL_QUERY), $parameters);
+        $this->assertSame('3', (string) ($parameters['$top'] ?? $parameters['top'] ?? ''));
+        $secondPage = $this->getJson($nextLink)->assertOk()->assertJsonCount(3, 'value');
+        $this->assertArrayNotHasKey('@odata.nextLink', $secondPage->json());
+        $keys = array_merge(array_column($payload['value'], 'LookupKey'), array_column($secondPage->json('value'), 'LookupKey'));
+        $this->assertCount(8, array_unique($keys));
+    }
+
+    public function test_pagination_without_explicit_top(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        config(['lodata.pagination.max' => 5, 'lodata.pagination.default' => 5]);
+        $response = $this->getJson('/api/reso/Lookup?$orderby=LookupKey')
+            ->assertOk()->assertJsonCount(5, 'value');
+        $payload = $response->json();
+        $this->assertArrayHasKey('@odata.nextLink', $payload);
+        parse_str(parse_url($payload['@odata.nextLink'], PHP_URL_QUERY), $parameters);
+        $this->assertArrayNotHasKey('$top', $parameters);
+        $this->assertArrayNotHasKey('top', $parameters);
+        $secondPage = $this->getJson($payload['@odata.nextLink'])->assertOk()->assertJsonCount(5, 'value');
+        $this->assertCount(10, array_unique(array_merge(array_column($payload['value'], 'LookupKey'), array_column($secondPage->json('value'), 'LookupKey'))));
+    }
+
+    public function test_pagination_preserves_agency_isolation(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $property2 = $this->createProperty($this->agencyA, 'pagination-a-2');
+        $property3 = $this->createProperty($this->agencyA, 'pagination-a-3');
+        config(['lodata.pagination.max' => 2, 'lodata.pagination.default' => 2]);
+        $response = $this->getJson('/api/reso/Property?$orderby=ListingKey')
+            ->assertOk()->assertJsonCount(2, 'value');
+        $payload = $response->json();
+        $this->assertArrayHasKey('@odata.nextLink', $payload);
+        $secondPage = $this->getJson($payload['@odata.nextLink'])->assertOk()->assertJsonCount(1, 'value');
+        $keys = array_merge(array_column($payload['value'], 'ListingKey'), array_column($secondPage->json('value'), 'ListingKey'));
+        $this->assertEqualsCanonicalizing([(string) $this->propertyA->id, (string) $property2->id, (string) $property3->id], $keys);
+        $this->assertArrayNotHasKey('@odata.nextLink', $secondPage->json());
+    }
+
+    public function test_compact_negation_filter_is_supported(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("not(ListingKey eq '{$this->propertyB->id}')");
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id);
+    }
+
+    public function test_standard_negation_filter_is_supported(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("not (ListingKey eq '{$this->propertyB->id}')");
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id);
+    }
+
+    public function test_filter_normalisation_preserves_quoted_literals(): void
+    {
+        $this->propertyA->update(['reference' => 'literal-not(value)']);
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("ListingId eq 'literal-not(value)'");
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()->assertJsonCount(1, 'value')
+            ->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id);
+    }
+
+    public function test_negation_filter_cannot_bypass_agency_scope(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("not(ListingKey eq '{$this->propertyA->id}')");
+        $this->getJson('/api/reso/Property?$filter=' . $filter)
+            ->assertOk()->assertJsonCount(0, 'value');
     }
 }

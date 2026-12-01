@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 class MemberEntitySet extends EloquentEntitySet
 {
     use RejectUnsupportedSearch;
+    use RespectsClientPagination;
 
     protected array $fieldMappings = [
         // Member identification.

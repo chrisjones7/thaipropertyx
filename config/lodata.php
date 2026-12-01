@@ -27,7 +27,7 @@ return [
     /*
      * Enable streaming JSON responses.
      */
-    'streaming' => true,
+   'streaming' => false,
 
     /*
      * TPX RESO namespace.
@@ -40,7 +40,7 @@ return [
     /*
      * OData protocol version.
      */
-    'version' => env('LODATA_VERSION', '4.01'),
+    'version' => env('LODATA_VERSION', '4.0'),
 
     'disk' => env('LODATA_DISK', 'local'),
 

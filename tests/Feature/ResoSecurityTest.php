@@ -375,8 +375,8 @@ class ResoSecurityTest extends TestCase
 
         $this->getJson('/api/reso/Lookup?$count=true')
             ->assertOk()
-            ->assertJsonFragment(['@odata.count' => 32])
-            ->assertJsonCount(32, 'value');
+            ->assertJsonFragment(['@odata.count' => 34])
+            ->assertJsonCount(34, 'value');
     }
 
     public function test_write_requests_are_rejected(): void
@@ -737,5 +737,64 @@ class ResoSecurityTest extends TestCase
         $filter = rawurlencode("not(ListingKey eq '{$this->propertyA->id}')");
         $this->getJson('/api/reso/Property?$filter=' . $filter)
             ->assertOk()->assertJsonCount(0, 'value');
+    }
+    public function test_geographical_lookup_collection_is_agency_isolated(): void
+    {
+        $this->propertyA->update(['district' => 'Hua Hin', 'province' => 'Prachuap Khiri Khan']);
+        $this->propertyB->update(['district' => 'Chiang Mai', 'province' => 'Chiang Mai']);
+        $this->inactiveProperty->update(['district' => 'Inactive City']);
+        $this->agencyA->update(['province' => 'Bangkok']);
+        $this->agencyB->update(['province' => 'Phuket']);
+        $this->authenticateAsAgency($this->agencyA);
+
+        $response = $this->getJson('/api/reso/Lookup?$count=true')->assertOk();
+        $keys = array_column($response->json('value'), 'LookupKey');
+        foreach (['City:Hua Hin', 'StateOrProvince:Prachuap Khiri Khan', 'StateOrProvince:Bangkok', 'Country:Thailand'] as $key) {
+            $this->assertContains($key, $keys);
+        }
+        foreach (['City:Chiang Mai', 'StateOrProvince:Chiang Mai', 'StateOrProvince:Phuket', 'City:Inactive City'] as $key) {
+            $this->assertNotContains($key, $keys);
+        }
+        $response->assertJsonFragment(['@odata.count' => 37])->assertJsonCount(37, 'value');
+    }
+
+    public function test_geographical_lookup_direct_access_is_agency_isolated(): void
+    {
+        $this->propertyA->update(['district' => 'Hua Hin']);
+        $this->propertyB->update(['district' => 'Chiang Mai']);
+        $this->inactiveProperty->update(['district' => 'Inactive City']);
+        $this->authenticateAsAgency($this->agencyA);
+        $this->getJson($this->entityUrl('Lookup', 'City:Hua%20Hin'))
+            ->assertOk()->assertJsonPath('LookupValue', 'Hua Hin');
+        foreach (['City:Chiang%20Mai', 'City:Inactive%20City'] as $key) {
+            $this->getJson($this->entityUrl('Lookup', $key))->assertNotFound();
+        }
+        $this->assertMediaCount('/api/reso/Lookup/$count?$filter=' . rawurlencode("LookupValue eq 'Chiang Mai'"), '0');
+    }
+
+    public function test_geographical_lookup_deduplicates_and_uses_latest_source_timestamp(): void
+    {
+        $this->propertyA->update(['district' => 'Hua Hin', 'updated_at' => '2026-11-01 00:00:00']);
+        $duplicate = $this->createProperty($this->agencyA, 'duplicate-location');
+        $duplicate->update(['district' => 'Hua Hin', 'updated_at' => '2026-11-02 00:00:00']);
+        $this->authenticateAsAgency($this->agencyA);
+        $filter = rawurlencode("LookupKey eq 'City:Hua Hin'");
+        $response = $this->getJson('/api/reso/Lookup?$count=true&$filter=' . $filter)
+            ->assertOk()->assertJsonCount(1, 'value')
+            ->assertJsonFragment(['@odata.count' => 1]);
+        $this->assertSame(
+            $duplicate->fresh()->updated_at->getTimestamp(),
+            strtotime($response->json('value.0.ModificationTimestamp'))
+        );
+    }
+
+    public function test_second_agency_has_independent_geographical_lookups(): void
+    {
+        $this->propertyA->update(['district' => 'Hua Hin']);
+        $this->propertyB->update(['district' => 'Chiang Mai']);
+        $this->authenticateAsAgency($this->agencyB);
+        $response = $this->getJson('/api/reso/Lookup?$filter=' . rawurlencode("LookupName eq 'City'"))
+            ->assertOk()->assertJsonCount(1, 'value');
+        $response->assertJsonPath('value.0.LookupValue', 'Chiang Mai');
     }
 }

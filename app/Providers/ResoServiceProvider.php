@@ -17,6 +17,8 @@ use DateInterval;
 use Flat3\Lodata\Facades\Lodata;
 use Flat3\Lodata\Annotation\Capabilities\V1 as Capabilities;
 use Flat3\Lodata\Type;
+use Flat3\Lodata\Annotation;
+use Flat3\Lodata\Type\String_;
 use Flat3\Lodata\DeclaredProperty;
 use Flat3\Lodata\EntityType;
 use Flat3\Lodata\EntitySet;
@@ -136,7 +138,7 @@ $propertySet->discoverRelationship(
             'LotSizeArea' => Type::decimal(),
             'LivingAreaUnits' => Type::string(),
             'LotSizeUnits' => Type::string(),
-            'ParkingTotal' => Type::int64(),
+            'ParkingTotal' => Type::decimal(),
             'Furnished' => Type::string(),
 
             // Property address.
@@ -157,8 +159,27 @@ $propertySet->discoverRelationship(
             'ModificationTimestamp' => Type::datetimeoffset(),
         ];
 
+        $lookupNames = [
+                'StandardStatus' => 'StandardStatus',
+                'PropertyType' => 'PropertyType',
+                'PropertySubType' => 'PropertySubType',
+                'LivingAreaUnits' => 'LivingAreaUnits',
+                'LotSizeUnits' => 'LotSizeUnits',
+                'Furnished' => 'Furnished',
+                'City' => 'City',
+                'StateOrProvince' => 'StateOrProvince',
+                'Country' => 'Country',
+        ];
+
         foreach ($fields as $name => $fieldType) {
-            $type->addDeclaredProperty($name, $fieldType);
+            $property = new DeclaredProperty($name, $fieldType);
+            if (isset($lookupNames[$name])) {
+                $annotation = new Annotation();
+                $annotation->setIdentifier('RESO.OData.Metadata.LookupName');
+                $annotation->setValue(new String_($lookupNames[$name]));
+                $property->addAnnotation($annotation);
+            }
+            $type->addProperty($property);
         }
 
         $entitySet = new PropertyEntitySet(
@@ -218,8 +239,20 @@ $propertySet->discoverRelationship(
             'ModificationTimestamp' => Type::datetimeoffset(),
         ];
 
+        $lookupNames = [
+                'ResourceName' => 'ResourceName',
+                'MediaCategory' => 'MediaCategory',
+        ];
+
         foreach ($fields as $name => $fieldType) {
-            $type->addDeclaredProperty($name, $fieldType);
+            $property = new DeclaredProperty($name, $fieldType);
+            if (isset($lookupNames[$name])) {
+                $annotation = new Annotation();
+                $annotation->setIdentifier('RESO.OData.Metadata.LookupName');
+                $annotation->setValue(new String_($lookupNames[$name]));
+                $property->addAnnotation($annotation);
+            }
+            $type->addProperty($property);
         }
 
         $entitySet = new MediaEntitySet(
@@ -269,8 +302,20 @@ $propertySet->discoverRelationship(
             'ModificationTimestamp' => Type::datetimeoffset(),
         ];
 
+        $lookupNames = [
+                'OfficeStateOrProvince' => 'StateOrProvince',
+                'OfficeCountry' => 'Country',
+        ];
+
         foreach ($fields as $name => $fieldType) {
-            $type->addDeclaredProperty($name, $fieldType);
+            $property = new DeclaredProperty($name, $fieldType);
+            if (isset($lookupNames[$name])) {
+                $annotation = new Annotation();
+                $annotation->setIdentifier('RESO.OData.Metadata.LookupName');
+                $annotation->setValue(new String_($lookupNames[$name]));
+                $property->addAnnotation($annotation);
+            }
+            $type->addProperty($property);
         }
 
         $entitySet = new OfficeEntitySet(
@@ -346,6 +391,7 @@ $propertySet->discoverRelationship(
             // Lookup classification and value.
             'LookupName' => Type::string(),
             'LookupValue' => Type::string(),
+            'ModificationTimestamp' => Type::datetimeoffset(),
         ];
 
         foreach ($fields as $name => $fieldType) {

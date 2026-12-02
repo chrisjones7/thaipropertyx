@@ -40,14 +40,14 @@ class PropertyEntitySet extends EloquentEntitySet
         'ForRent' => 'for_rent',
 
         // Property details.
-        'BedroomsTotal' => 'bedrooms',
-        'BathroomsTotalInteger' => 'bathrooms',
-        'YearBuilt' => 'year_built',
+        'BedroomsTotal' => 'reso_bedrooms',
+        'BathroomsTotalInteger' => 'reso_bathrooms',
+        'YearBuilt' => 'reso_year_built',
         'LivingArea' => 'building_size',
         'LotSizeArea' => 'land_size',
         'LivingAreaUnits' => 'reso_area_units',
         'LotSizeUnits' => 'reso_area_units',
-        'ParkingTotal' => 'parking_spaces',
+        'ParkingTotal' => 'reso_parking_spaces',
         'Furnished' => 'reso_furnished',
 
         // Property address.
@@ -107,6 +107,20 @@ class PropertyEntitySet extends EloquentEntitySet
         $projection = $builder->getModel()
             ->newQuery()
             ->select('properties.*')
+
+            // Widen integer fields for RESO filter compatibility.
+            // Prevent PostgreSQL SMALLINT parameter overflow
+            // during RESO boundary-value compliance testing.
+            ->selectRaw("
+                CAST(properties.bedrooms AS BIGINT)
+                    AS reso_bedrooms,
+                CAST(properties.bathrooms AS BIGINT)
+                    AS reso_bathrooms,
+                CAST(properties.year_built AS BIGINT)
+                    AS reso_year_built,
+                CAST(properties.parking_spaces AS BIGINT)
+                    AS reso_parking_spaces
+            ")
 
             // Expose only eligible assigned agents.
             ->selectRaw("
@@ -250,14 +264,14 @@ class PropertyEntitySet extends EloquentEntitySet
         } else {
             $projection
                 ->where('agency_id', $agency->id)
-->whereIn('status', [
-    'active',
-    'paused',
-    'sold',
-    'rented',
-    'withdrawn',
-    'expired',
-]);
+                ->whereIn('status', [
+                    'active',
+                    'paused',
+                    'sold',
+                    'rented',
+                    'withdrawn',
+                    'expired',
+                ]);
         }
 
         return $builder->fromSub($projection, 'properties');

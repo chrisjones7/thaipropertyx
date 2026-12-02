@@ -152,7 +152,14 @@ class LookupEntitySet extends EnumerableEntitySet
         foreach ($propertyFields as $name => $column) {
             $values = Property::query()
                 ->where('agency_id', $agency->getKey())
-                ->where('status', 'active')
+->whereIn('status', [
+    'active',
+    'paused',
+    'sold',
+    'rented',
+    'withdrawn',
+    'expired',
+])
                 ->whereNotNull($column)
                 ->where($column, '<>', '')
                 ->select($column)

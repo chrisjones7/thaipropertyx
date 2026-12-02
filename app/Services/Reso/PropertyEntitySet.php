@@ -250,7 +250,14 @@ class PropertyEntitySet extends EloquentEntitySet
         } else {
             $projection
                 ->where('agency_id', $agency->id)
-                ->where('status', 'active');
+->whereIn('status', [
+    'active',
+    'paused',
+    'sold',
+    'rented',
+    'withdrawn',
+    'expired',
+]);
         }
 
         return $builder->fromSub($projection, 'properties');

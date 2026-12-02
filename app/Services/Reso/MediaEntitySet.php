@@ -79,7 +79,14 @@ class MediaEntitySet extends EloquentEntitySet
                     'property_media.property_id'
                 )
                 ->where('properties.agency_id', $agency->id)
-                ->where('properties.status', 'active');
+                ->whereIn('properties.status', [
+    'active',
+    'paused',
+    'sold',
+    'rented',
+    'withdrawn',
+    'expired',
+]);
         });
 
         return $projection;

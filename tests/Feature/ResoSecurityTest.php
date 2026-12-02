@@ -797,4 +797,82 @@ class ResoSecurityTest extends TestCase
             ->assertOk()->assertJsonCount(1, 'value');
         $response->assertJsonPath('value.0.LookupValue', 'Chiang Mai');
     }
+
+    public function test_property_lifecycle_statuses_are_mapped_and_isolated(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $expected = [(string) $this->propertyA->id => 'Active'];
+        foreach (['paused' => 'Hold', 'sold' => 'Closed', 'rented' => 'Closed', 'withdrawn' => 'Withdrawn', 'expired' => 'Expired'] as $status => $mapped) {
+            $property = $this->createProperty($this->agencyA, 'lifecycle-a-' . $status, $status);
+            $expected[(string) $property->id] = $mapped;
+            $foreign = $this->createProperty($this->agencyB, 'lifecycle-b-' . $status, $status);
+            $this->getJson($this->entityUrl('Property', $foreign->id))->assertNotFound();
+            $this->getJson($this->entityUrl('Property', $property->id))->assertOk()->assertJsonPath('StandardStatus', $mapped);
+        }
+        $response = $this->getJson('/api/reso/Property?$count=true')->assertOk()->assertJsonCount(6, 'value')->assertJsonFragment(['@odata.count' => 6]);
+        $this->assertEquals($expected, array_column($response->json('value'), 'StandardStatus', 'ListingKey'));
+    }
+
+    public function test_property_status_transitions_remain_visible(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $url = $this->entityUrl('Property', $this->propertyA->id);
+        $this->getJson($url)->assertOk()->assertJsonPath('StandardStatus', 'Active');
+        foreach (['withdrawn' => 'Withdrawn', 'sold' => 'Closed'] as $status => $mapped) {
+            $this->propertyA->update(['status' => $status]);
+            $this->getJson($url)->assertOk()->assertJsonPath('StandardStatus', $mapped);
+            $filter = rawurlencode("StandardStatus eq '{$mapped}'");
+            $this->getJson('/api/reso/Property?$filter=' . $filter)->assertOk()->assertJsonCount(1, 'value')->assertJsonPath('value.0.ListingKey', (string) $this->propertyA->id);
+        }
+    }
+
+    public function test_draft_and_pending_properties_and_media_are_excluded(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $pending = $this->createProperty($this->agencyA, 'pending-lifecycle', 'pending');
+        foreach ([$this->inactiveProperty, $pending] as $property) {
+            $media = PropertyMedia::create(['property_id' => $property->id, 'media_type' => 'image', 'url' => 'https://example.test/hidden-' . $property->id . '.jpg']);
+            $this->getJson($this->entityUrl('Property', $property->id))->assertNotFound();
+            $this->getJson($this->entityUrl('Media', $media->id))->assertNotFound();
+            $this->getJson($this->entityUrl('Property', $property->id) . '/Media')->assertNotFound();
+        }
+        $this->getJson('/api/reso/Property')->assertOk()->assertJsonCount(1, 'value');
+        $this->getJson('/api/reso/Media')->assertOk()->assertJsonCount(1, 'value');
+    }
+
+    public function test_historical_media_remains_visible_only_to_own_agency(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $this->propertyB->update(['status' => 'sold']);
+        foreach (['paused', 'sold', 'rented', 'withdrawn', 'expired'] as $status) {
+            $this->propertyA->update(['status' => $status]);
+            $this->getJson('/api/reso/Media')->assertOk()->assertJsonCount(1, 'value')->assertJsonPath('value.0.MediaKey', (string) $this->mediaA->id);
+            $this->getJson($this->entityUrl('Media', $this->mediaA->id))->assertOk();
+            $this->getJson($this->entityUrl('Media', $this->mediaB->id))->assertNotFound();
+            $this->getJson($this->entityUrl('Property', $this->propertyA->id) . '/Media')->assertOk()->assertJsonCount(1, 'value');
+            $this->getJson('/api/reso/Property?$expand=Media')->assertOk()->assertJsonCount(1, 'value')->assertJsonPath('value.0.Media.0.MediaKey', (string) $this->mediaA->id);
+            $this->assertMediaCount($this->entityUrl('Property', $this->propertyA->id) . '/Media/$count', '1');
+        }
+    }
+
+    public function test_historical_geographical_lookups_respect_agency_and_status(): void
+    {
+        $this->authenticateAsAgency($this->agencyA);
+        $this->propertyA->update(['district' => 'Historical City', 'province' => 'Historical Province']);
+        $this->propertyB->update(['district' => 'Foreign City', 'status' => 'withdrawn']);
+        $this->inactiveProperty->update(['district' => 'Draft City']);
+        $pending = $this->createProperty($this->agencyA, 'pending-geography', 'pending');
+        $pending->update(['district' => 'Pending City']);
+        foreach (['paused', 'sold', 'rented', 'withdrawn', 'expired'] as $status) {
+            $this->propertyA->update(['status' => $status]);
+            $response = $this->getJson('/api/reso/Lookup')->assertOk();
+            $keys = array_column($response->json('value'), 'LookupKey');
+            $this->assertContains('City:Historical City', $keys);
+            $this->assertContains('StateOrProvince:Historical Province', $keys);
+            foreach (['City:Foreign City', 'City:Draft City', 'City:Pending City'] as $key) {
+                $this->assertNotContains($key, $keys);
+            }
+            $this->getJson($this->entityUrl('Lookup', 'City:Historical%20City'))->assertOk()->assertJsonPath('LookupValue', 'Historical City');
+        }
+    }
 }

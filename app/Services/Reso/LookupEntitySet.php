@@ -160,8 +160,13 @@ class LookupEntitySet extends EnumerableEntitySet
                     'MAX(updated_at) AS lookup_updated_at'
                 )
                 ->groupBy($column)
-                ->orderBy($column)
-                ->get();
+->groupByRaw(
+    Property::query()->getConnection()->getDriverName() === 'mysql'
+        ? "CAST(`{$column}` AS BINARY)"
+        : $column
+)
+->orderBy($column)
+->get();
 
             foreach ($values as $row) {
                 $this->addLookupRecord(

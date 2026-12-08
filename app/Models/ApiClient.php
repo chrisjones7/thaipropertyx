@@ -9,14 +9,23 @@ class ApiClient extends Model
 {
     use HasFactory;
 
+    public const CONNECTOR_HOUZEZ = 'houzez';
+
+    public const CONNECTOR_REAL_ESTATE_7 = 'real_estate_7';
+
     protected $fillable = [
         'agency_id',
         'name',
         'client_id',
         'secret_hash',
         'status',
+        'connector_type',
         'last_used_at',
         'expires_at',
+    ];
+
+    protected $attributes = [
+        'connector_type' => self::CONNECTOR_HOUZEZ,
     ];
 
     protected $hidden = [
@@ -36,3 +45,4 @@ class ApiClient extends Model
         return $this->belongsTo(Agency::class);
     }
 }
+

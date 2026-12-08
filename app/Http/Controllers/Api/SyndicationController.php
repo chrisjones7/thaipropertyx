@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ApiClient;
 use App\Models\Property;
 use App\Models\Syndication;
 use App\Models\TaxonomyMapping;
@@ -17,7 +18,7 @@ class SyndicationController extends Controller
     /**
      * Return the authenticated agency's syndicated properties.
      *
-     * This endpoint is used by the receiving Houzez connector
+     * This endpoint is used by the receiving connector
      * to discover which TPX properties should exist on its website.
      */
     public function index(Request $request): JsonResponse
@@ -29,6 +30,17 @@ class SyndicationController extends Controller
             return response()->json([
                 'message' => 'Authenticated TPX agency could not be resolved.',
             ], 401);
+        }
+
+        $connectorType = $apiClient->connector_type;
+
+        if (!in_array($connectorType, [
+            ApiClient::CONNECTOR_HOUZEZ,
+            ApiClient::CONNECTOR_REAL_ESTATE_7,
+        ], true)) {
+            return response()->json([
+                'message' => 'Unsupported API connector type.',
+            ], 403);
         }
 
         $validated = $request->validate([
@@ -77,26 +89,26 @@ class SyndicationController extends Controller
 
         /*
          * Translate canonical TPX property types into the local
-         * Houzez terminology used by the receiving agency.
+         * connector terminology used by the receiving agency.
          */
         $propertyTypeMappings = TaxonomyMapping::query()
             ->where('agency_id', $targetAgency->id)
             ->where('source_type', 'tpx')
             ->where('source_taxonomy', 'property_type')
-            ->where('target_taxonomy', 'houzez_property_type')
+            ->where('target_taxonomy', $connectorType . '_property_type')
             ->where('active', true)
             ->get()
             ->keyBy('source_slug');
 
         /*
          * Translate canonical TPX property features into the local
-         * Houzez terminology used by the receiving agency.
+         * connector terminology used by the receiving agency.
          */
         $propertyFeatureMappings = TaxonomyMapping::query()
             ->where('agency_id', $targetAgency->id)
             ->where('source_type', 'tpx')
             ->where('source_taxonomy', 'property_feature')
-            ->where('target_taxonomy', 'houzez_property_feature')
+            ->where('target_taxonomy', $connectorType . '_property_feature')
             ->where('active', true)
             ->get()
             ->keyBy('source_slug');
@@ -104,7 +116,8 @@ class SyndicationController extends Controller
         $syndications->getCollection()->transform(
             function (Syndication $syndication) use (
                 $propertyTypeMappings,
-                $propertyFeatureMappings
+                $propertyFeatureMappings,
+                $connectorType
             ) {
                 if (!$syndication->property) {
                     return $syndication;
@@ -121,7 +134,7 @@ class SyndicationController extends Controller
                 );
 
                 $syndication->property->setAttribute(
-                    'houzez_property_type',
+                    $connectorType . '_property_type',
                     $propertyTypeMapping?->target_value
                         ?: $canonicalPropertyType
                 );
@@ -130,9 +143,9 @@ class SyndicationController extends Controller
                  * Property feature mappings.
                  *
                  * Preserve the original canonical features and
-                 * provide a separate array of Houzez feature slugs.
+                 * provide a separate array of connector feature slugs.
                  */
-                $houzezPropertyFeatures = $syndication->property
+                $connectorPropertyFeatures = $syndication->property
                     ->features
                     ->map(function ($feature) use ($propertyFeatureMappings) {
                         $mapping = $propertyFeatureMappings->get(
@@ -147,8 +160,8 @@ class SyndicationController extends Controller
                     ->all();
 
                 $syndication->property->setAttribute(
-                    'houzez_property_features',
-                    $houzezPropertyFeatures
+                    $connectorType . '_property_features',
+                    $connectorPropertyFeatures
                 );
 
                 return $syndication;
@@ -214,7 +227,7 @@ class SyndicationController extends Controller
              * Reactivate a previously revoked syndication.
              *
              * Preserve the original syndication ID so the
-             * receiving Houzez connector can identify the
+             * receiving connector can identify the
              * existing property.
              */
             if ($existing->status === 'revoked') {
@@ -335,3 +348,4 @@ class SyndicationController extends Controller
         ], 201);
     }
 }
+

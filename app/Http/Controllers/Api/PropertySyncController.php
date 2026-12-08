@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Jobs\ImportPropertyImage;
 
+use App\Models\ApiClient;
 use App\Models\Property;
 use App\Models\PropertyFeature;
 use App\Models\PropertyLabel;
@@ -24,7 +25,7 @@ use Illuminate\Support\Facades\Log;
 class PropertySyncController extends Controller
 {
     /**
-     * Create or update an OWNER property sent from a Houzez website.
+     * Create or update an OWNER property sent from a supported connector website.
      *
      * The authenticated API client determines the agency.
      * We NEVER accept agency_id from the remote website.
@@ -40,9 +41,18 @@ class PropertySyncController extends Controller
             ], 401);
         }
 
+        $connectorType = $apiClient->connector_type ?? ApiClient::CONNECTOR_HOUZEZ;
+
+        if (!in_array($connectorType, [
+            ApiClient::CONNECTOR_HOUZEZ,
+            ApiClient::CONNECTOR_REAL_ESTATE_7,
+        ], true)) {
+            abort(403, 'Unsupported TPX connector type.');
+        }
+
         $validated = $request->validate([
             /*
-             * Houzez / WordPress identity.
+             * WordPress source identity.
              */
             'external_id' => ['required', 'string', 'max:255'],
             'external_url' => ['nullable', 'url', 'max:2048'],
@@ -125,7 +135,7 @@ class PropertySyncController extends Controller
             'exchange_available' => ['required', 'boolean'],
 
             /*
-             * Property media supplied by the owner's Houzez website.
+             * Property media supplied by the owner's website.
              *
              * When the images field is supplied, TPX treats it as the
              * authoritative gallery for this property.
@@ -193,18 +203,26 @@ class PropertySyncController extends Controller
             ]);
         }
 
+        // Preserve legacy Houzez IDs; namespace RE7 IDs by stable client record.
+        $externalId = $validated['external_id'];
+        if ($connectorType === ApiClient::CONNECTOR_REAL_ESTATE_7) {
+            $externalId = $apiClient->id . ':' . hash('sha256', $externalId);
+        }
+
         $result = DB::transaction(function () use (
             $validated,
             $agency,
-            $propertyStatus
+            $propertyStatus,
+            $connectorType,
+            $externalId
         ) {
             /*
-             * Find the existing TPX property through its Houzez source.
+             * Find the existing TPX property through its connector source.
              */
             $source = PropertySource::query()
                 ->where('agency_id', $agency->id)
-                ->where('source_type', 'houzez')
-                ->where('external_id', $validated['external_id'])
+                ->where('source_type', $connectorType)
+                ->where('external_id', $externalId)
                 ->first();
 
             $property = $source?->property;
@@ -237,7 +255,7 @@ $isExchangeAvailable =
     && $propertyStatus === 'active';
 
 /*
- * Normalize the source Houzez property type into the
+ * Normalize the source connector property type into the
  * canonical TPX property type.
  *
  * Agency-specific mappings take priority over global mappings.
@@ -247,7 +265,7 @@ $sourcePropertyType = Str::slug(
 );
 
 $propertyTypeMapping = TaxonomyMapping::query()
-    ->where('source_type', 'houzez')
+    ->where('source_type', $connectorType)
     ->where('source_taxonomy', 'property_type')
     ->where('source_slug', $sourcePropertyType)
     ->where('target_taxonomy', 'property_type')
@@ -257,7 +275,7 @@ $propertyTypeMapping = TaxonomyMapping::query()
 
 if (!$propertyTypeMapping) {
     $propertyTypeMapping = TaxonomyMapping::query()
-        ->where('source_type', 'houzez')
+        ->where('source_type', $connectorType)
         ->where('source_taxonomy', 'property_type')
         ->where('source_slug', $sourcePropertyType)
         ->where('target_taxonomy', 'property_type')
@@ -487,19 +505,21 @@ if (! $isNewProperty) {
             $property->save();
 
             /*
-             * Create/update the permanent Houzez -> TPX source relationship.
+             * Create/update the permanent connector -> TPX source relationship.
              */
             PropertySource::updateOrCreate(
                 [
                     'agency_id' => $agency->id,
-                    'source_type' => 'houzez',
-                    'external_id' => $validated['external_id'],
+                    'source_type' => $connectorType,
+                    'external_id' => $externalId,
                 ],
                 [
                     'property_id' => $property->id,
                     'external_url' =>
                         $validated['external_url'] ?? null,
-                    'feed_name' => 'TPX Houzez Connector',
+                    'feed_name' => $connectorType === ApiClient::CONNECTOR_REAL_ESTATE_7
+                        ? 'TPX Real Estate 7 Connector'
+                        : 'TPX Houzez Connector',
                     'last_synced_at' => now(),
                 ]
             );
@@ -516,13 +536,13 @@ if (! $isNewProperty) {
                     ->values();
 
                 /*
-                 * Explicit agency-specific Houzez -> TPX mappings take
+                 * Explicit agency-specific connector -> TPX mappings take
                  * priority over global mappings. If no explicit mapping
                  * exists, an exact active canonical TPX feature slug is
                  * accepted automatically.
                  */
                 $agencyFeatureMappings = TaxonomyMapping::query()
-                    ->where('source_type', 'houzez')
+                    ->where('source_type', $connectorType)
                     ->where('source_taxonomy', 'property_feature')
                     ->where('target_taxonomy', 'property_feature')
                     ->where('active', true)
@@ -532,7 +552,7 @@ if (! $isNewProperty) {
                     ->keyBy('source_slug');
 
                 $globalFeatureMappings = TaxonomyMapping::query()
-                    ->where('source_type', 'houzez')
+                    ->where('source_type', $connectorType)
                     ->where('source_taxonomy', 'property_feature')
                     ->where('target_taxonomy', 'property_feature')
                     ->where('active', true)
@@ -572,7 +592,7 @@ if (! $isNewProperty) {
 
             if (array_key_exists('labels', $validated)) {
                 $labelIds = TaxonomyMapping::query()
-                    ->where('source_type', 'houzez')
+                    ->where('source_type', $connectorType)
                     ->where('source_taxonomy', 'property_label')
                     ->where('active', true)
                     ->whereIn('source_slug', array_unique($validated['labels']))
@@ -585,7 +605,7 @@ if (! $isNewProperty) {
             }
 
             /*
-             * Synchronize the owner's Houzez image gallery.
+             * Synchronize the owner's image gallery.
              *
              * Important:
              * If "images" is omitted completely, the existing TPX gallery

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Agency extends Model
 {
@@ -57,6 +59,8 @@ class Agency extends Model
         ];
     }
 
+    // Existing agency relationships
+
     public function users()
     {
         return $this->hasMany(User::class);
@@ -79,11 +83,60 @@ class Agency extends Model
 
     public function outgoingSyndications()
     {
-        return $this->hasMany(Syndication::class, 'source_agency_id');
+        return $this->hasMany(
+            Syndication::class,
+            'source_agency_id'
+        );
     }
 
     public function incomingSyndications()
     {
-        return $this->hasMany(Syndication::class, 'target_agency_id');
+        return $this->hasMany(
+            Syndication::class,
+            'target_agency_id'
+        );
+    }
+
+    // SaaS subscription relationships
+
+    public function subscription(): HasOne
+    {
+        return $this->hasOne(AgencySubscription::class);
+    }
+
+    public function entitlement(): HasOne
+    {
+        return $this->hasOne(AgencyEntitlement::class);
+    }
+
+    public function resourceUsage(): HasOne
+    {
+        return $this->hasOne(AgencyResourceUsage::class);
+    }
+
+    public function storageReservations(): HasMany
+    {
+        return $this->hasMany(
+            AgencyStorageReservation::class
+        );
+    }
+
+    public function connectedWebsites(): HasMany
+    {
+        return $this->hasMany(
+            AgencyConnectedWebsite::class
+        );
+    }
+
+    public function marketPreferences(): HasMany
+    {
+        return $this->hasMany(
+            AgencyMarketPreference::class
+        );
+    }
+
+    public function subscriptionEvents(): HasMany
+    {
+        return $this->hasMany(SubscriptionEvent::class);
     }
 }

@@ -591,7 +591,7 @@ new class extends Component
             'slug' => $slug,
 
             'description' => $this->nullIfBlank(
-                $validated['description'] ?? null
+                (new \HTMLPurifier())->purify((string) ($validated['description'] ?? ''))
             ),
 
             'development' => $this->nullIfBlank(
@@ -1318,33 +1318,7 @@ new class extends Component
                             Description
                         </label>
 
-                        <div wire:ignore>
-    <input id="property-description-input" type="hidden">
-    <trix-editor
-        input="property-description-input"
-        class="w-full rounded-xl border border-slate-300 bg-white"
-        placeholder="Describe the property..."
-    ></trix-editor>
-</div>
-
-@script
-<script>
-    const editor = $wire.$el.querySelector('trix-editor');
-    if (editor) {
-        editor.addEventListener('trix-initialize', () => {
-            editor.editor.loadHTML($wire.description || '');
-        }, { once: true });
-
-        if (editor.editor) {
-            editor.editor.loadHTML($wire.description || '');
-        }
-
-        editor.addEventListener('trix-change', () => {
-            $wire.set('description', editor.value, false);
-        });
-    }
-</script>
-@endscript
+                        <div wire:ignore><div data-quill-description style="min-height:180px"></div></div>@script<script>const container = $wire.$el.querySelector('[data-quill-description]'); if (container && !container.classList.contains('ql-container')) { const quill = new window.Quill(container, { theme: 'snow', modules: { toolbar: [[{ header: [1, 2, 3, false] }], ['bold', 'italic', 'underline'], [{ list: 'ordered' }, { list: 'bullet' }], ['link'], ['clean']] } }); quill.clipboard.dangerouslyPasteHTML(window.DOMPurify.sanitize($wire.description || '', { USE_PROFILES: { html: true } }), 'silent'); quill.on('text-change', () => { $wire.set('description', window.DOMPurify.sanitize(quill.getSemanticHTML(), { USE_PROFILES: { html: true } }), false); }); }</script>@endscript
                     </div>
 
                 </div>

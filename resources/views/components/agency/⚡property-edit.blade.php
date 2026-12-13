@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Models\Agency;
 use App\Models\Property;
@@ -1426,9 +1426,8 @@ new class extends Component
 
                                 <input
                                     wire:model="sale_price"
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
+                                    type="text"
+                                    inputmode="decimal"
                                     placeholder="6500000"
                                     class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm"
                                 >
@@ -1451,9 +1450,8 @@ new class extends Component
 
                                 <input
                                     wire:model="rental_price"
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
+                                    type="text"
+                                    inputmode="decimal"
                                     placeholder="35000"
                                     class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm"
                                 >

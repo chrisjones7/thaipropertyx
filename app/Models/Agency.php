@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 
 class Agency extends Model
 {
@@ -55,6 +56,24 @@ class Agency extends Model
             'sale_price_commission_percent' => 'decimal:2',
             'fixed_commission_amount' => 'decimal:2',
         ];
+    }
+
+    public function getLogoUrlAttribute(): ?string
+    {
+        $logo = $this->logo;
+
+        if (!$logo) {
+            return null;
+        }
+
+        if (
+            str_starts_with($logo, 'https://') ||
+            str_starts_with($logo, 'http://')
+        ) {
+            return $logo;
+        }
+
+        return Storage::disk('public')->url($logo);
     }
 
     public function users()

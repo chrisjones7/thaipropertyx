@@ -72,23 +72,73 @@ new class extends Component
             'province' => ['nullable', 'string', 'max:150'],
             'postcode' => ['nullable', 'string', 'max:30'],
             'country' => ['nullable', 'string', 'max:100'],
-            'logoUpload' => ['nullable', 'image', 'max:2048'],
+            'logoUpload' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
         unset($validated['logoUpload']);
 
-        if ($this->logoUpload) {
-            if ($this->agency->logo) {
-                Storage::disk('public')->delete($this->agency->logo);
+        $newPath = null;
+        $disk = null;
+        $oldLogo = $this->agency->logo;
+
+        try {
+            if ($this->logoUpload) {
+                $diskName = app()->environment('production') ? 's3' : 'public';
+                $disk = Storage::disk($diskName);
+                $newPath = $this->logoUpload->store(
+                    'agency-logos/' . $this->agency->id,
+                    $diskName
+                );
+
+                if (!$newPath) {
+                    throw new \RuntimeException('Logo upload failed.');
+                }
+
+                $validated['logo'] = $diskName === 's3'
+                    ? $disk->url($newPath)
+                    : $newPath;
             }
 
-            $validated['logo'] = $this->logoUpload->store(
-                'agency-logos',
-                'public'
-            );
+            if (!$this->agency->update($validated)) {
+                throw new \RuntimeException('Company profile save failed.');
+            }
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            if ($disk && $newPath) {
+                try {
+                    $disk->delete($newPath);
+                } catch (\Throwable $cleanupException) {
+                    report($cleanupException);
+                }
+            }
+
+            $this->addError('logoUpload', 'Unable to save company profile. Please try again.');
+            return;
         }
 
-        $this->agency->update($validated);
+        // Remove only previous logos owned by this agency in the new directory.
+        if ($newPath && $oldLogo) {
+            try {
+                $prefix = 'agency-logos/' . $this->agency->id . '/';
+                $oldPath = $oldLogo;
+                $oldDisk = Storage::disk('public');
+
+                if (str_starts_with($oldLogo, 'https://') || str_starts_with($oldLogo, 'http://')) {
+                    $oldDisk = Storage::disk('s3');
+                    $base = rtrim($oldDisk->url(''), '/') . '/';
+                    $oldPath = str_starts_with($oldLogo, $base)
+                        ? substr($oldLogo, strlen($base)) : '';
+                }
+
+                if (str_starts_with($oldPath, $prefix) && !str_contains($oldPath, '..') && $oldPath !== $newPath) {
+                    $oldDisk->delete($oldPath);
+                }
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
+
         $this->agency->refresh();
 
         $this->logoUpload = null;
@@ -172,7 +222,7 @@ new class extends Component
                             >
                         @elseif($agency->logo)
                             <img
-                                src="{{ asset('storage/' . $agency->logo) }}"
+                                src="{{ $agency->logo_url }}"
                                 class="max-h-28 max-w-full object-contain"
                                 alt="{{ $agency->name }}"
                             >

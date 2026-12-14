@@ -12,7 +12,7 @@
                     @if(auth()->user()->agency?->logo)
                         <div class="w-12 h-12 rounded-xl bg-white p-1 flex items-center justify-center overflow-hidden">
                             <img
-                                src="{{ asset('storage/' . auth()->user()->agency->logo) }}"
+                                src="{{ auth()->user()->agency->logo_url }}"
                                 alt="{{ auth()->user()->agency->name }}"
                                 class="max-w-full max-h-full object-contain"
                             >

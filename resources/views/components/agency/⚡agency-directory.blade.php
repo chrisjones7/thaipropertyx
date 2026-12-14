@@ -207,7 +207,7 @@ new class extends Component
 
                             @if ($agency->logo)
                                 <img
-                                    src="{{ Storage::url($agency->logo) }}"
+                                    src="{{ $agency->logo_url }}"
                                     alt="{{ $agency->name }}"
                                     class="h-16 w-16 rounded-xl border border-slate-200 object-contain"
                                 >

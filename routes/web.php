@@ -134,6 +134,10 @@ Route::livewire('/connector-api', 'agency.connector-api')
     ->middleware('auth')
     ->name('agency.connector-api');
 
+Route::livewire('/help-support', 'agency.help-support')
+    ->middleware('auth')
+    ->name('agency.help-support');
+
 
 Route::livewire('/join', 'membership.join')->name('membership.join');
 

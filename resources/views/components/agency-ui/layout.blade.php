@@ -185,6 +185,20 @@
 
             </nav>
 
+            {{-- Help & Support --}}
+            <div class="px-4 pb-4">
+                <a
+                    href="{{ route('agency.help-support') }}"
+                    class="flex items-center gap-3 px-4 py-3 rounded-xl font-semibold transition {{ request()->routeIs('agency.help-support') ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-amber-400 hover:bg-slate-800' }}"
+                >
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 14v-3a9 9 0 0 1 18 0v3M3 13h3a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4Zm18 0h-3a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-4Zm-2 6c0 2-2 3-5 3h-2"/>
+                    </svg>
+
+                    Help &amp; Support
+                </a>
+            </div>
+
             {{-- Logged-in User --}}
             <div class="p-4 border-t border-slate-800">
 
